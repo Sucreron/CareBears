@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CareTrack</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="theme-color" content="#cfe3ec">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <h1>🤍 CareTrack</h1>
+    <div>
+      <button class="icon-btn" id="btnActivityLog" title="Activity Log">📋</button>
+      <button class="icon-btn" id="btnSettings" title="Settings">⚙️</button>
+    </div>
+  </header>
+
+  <div class="sync-status" id="syncStatus">
+    <span class="dot red" id="syncDot"></span> <span id="syncText">Not connected</span>
+  </div>
+
+  <div class="card">
+    <div class="patient-row">
+      <select id="patientSelect"></select>
+      <button id="btnAddPatient">+ Patient</button>
+    </div>
+    <div class="patient-row" style="margin-top:10px;">
+      <button class="btn-warn" id="btnArchivePatient">🗄 Archive</button>
+      <button class="btn-danger" id="btnDeletePatient">🗑 Delete</button>
+    </div>
+  </div>
+
+  <div class="tabbar" id="tabBar"></div>
+
+  <div id="tabContent"></div>
+
+  <footer class="tabfooter">CareTrack prototype — not a substitute for clinical judgement.</footer>
+</div>
+
+<!-- Generic Modal container -->
+<div id="modalRoot"></div>
+
+<script src="sync.js"></script>
+<script src="app.js"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+}
+</script>
+</body>
+</html>
