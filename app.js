@@ -79,6 +79,7 @@ function init(){
   };
   document.getElementById('btnSettings').onclick = openSettingsModal;
   document.getElementById('btnActivityLog').onclick = openActivityLogModal;
+  document.getElementById('btnExportAll').onclick = openExportAllModal;
 
   renderAll();
 
@@ -1081,6 +1082,134 @@ function openActivityLogModal(){
   `;
   showModal(body);
   document.getElementById('closeActBtn').onclick = closeModal;
+}
+
+function openExportAllModal(){
+  const p = currentPatient();
+  const body = document.createElement('div');
+  body.innerHTML = `
+    <h2>Export All Data${p ? ' — ' + escapeHtml(p.name) : ''}</h2>
+    <p class="small-note">Exports everything currently in the app for this patient: equipment readings, medication doses, injection sites, custom tab notes, and activity log. Nothing is deleted or changed — this only reads your existing data.</p>
+    <div class="modal-actions" style="flex-direction:column;gap:8px;">
+      <button class="btn-primary" id="exportXlsxBtn">⬇️ Download Excel file (.xls, all sheets)</button>
+      <button class="btn-ghost" id="exportZipCsvBtn">⬇️ Download as separate CSV files (.zip-like, one per category)</button>
+      <button class="btn-ghost" id="exportCancelBtn">Cancel</button>
+    </div>
+  `;
+  showModal(body);
+  document.getElementById('exportCancelBtn').onclick = closeModal;
+  document.getElementById('exportXlsxBtn').onclick = () => { exportAllAsExcel(); closeModal(); };
+  document.getElementById('exportZipCsvBtn').onclick = () => { exportAllAsCsvFiles(); closeModal(); };
+}
+
+function buildExportTables(){
+  const p = currentPatient();
+  const pid = state.currentPatientId;
+  const patientName = p ? p.name : 'Patient';
+
+  const eqDefs = state.equipmentDefs.filter(e=>e.patientId===pid);
+  const eqDefMap = {}; eqDefs.forEach(e=>eqDefMap[e.id]=e);
+  const equipmentRows = state.equipmentLogs.filter(l=>!l.deleted && eqDefMap[l.equipmentId]).map(l=>{
+    const def = eqDefMap[l.equipmentId];
+    const row = { Equipment: def.name, Date: l.date, Time: l.time };
+    (def.fields||[]).forEach(f=> row[f.label] = (l.values && l.values[f.id]!==undefined) ? l.values[f.id] : '');
+    row['Logged By'] = l.by || '';
+    return row;
+  });
+
+  const medMap = {}; state.medications.filter(m=>m.patientId===pid).forEach(m=>medMap[m.id]=m);
+  const medicationRows = state.doseLogs.filter(d=>medMap[d.medicationId]).map(d=>{
+    const m = medMap[d.medicationId];
+    return {
+      Medication: m.name, Category: m.category||'', Status: d.taken ? 'Taken' : 'Not Taken',
+      'Date/Time': d.takenAt, Amount: d.amount||'', Reason: d.reason||'', 'Given By': d.by||''
+    };
+  });
+
+  const injectionRows = state.injectionLogs.filter(l=>l.patientId===pid && !l.deleted).map(l=>({
+    Date: l.date, Time: l.time, Medication: l.medicationName, Site: l.zoneLabel, 'Given By': l.by||''
+  }));
+
+  const customTabMap = {}; state.customTabs.filter(t=>t.patientId===pid).forEach(t=>customTabMap[t.id]=t);
+  const customTabRows = state.customTabLogs.filter(l=>l.patientId===pid && !l.deleted && customTabMap[l.tabId]).map(l=>{
+    const tab = customTabMap[l.tabId];
+    const row = { Tab: tab ? tab.name : '', Date: l.date, Time: l.time||'' };
+    (tab && tab.fields ? tab.fields : []).forEach(f => row[f.label] = (l.values && l.values[f.id]!==undefined) ? l.values[f.id] : '');
+    row['Logged By'] = l.by || '';
+    return row;
+  });
+
+  const activityRows = state.activityLog.filter(a=>a.patientId===pid).map(a=>({
+    When: new Date(a.at).toLocaleString(), Action: a.action, Detail: a.detail||'', By: a.by||''
+  }));
+
+  return {
+    patientName,
+    sheets: [
+      { name: 'Equipment', rows: equipmentRows },
+      { name: 'Medication', rows: medicationRows },
+      { name: 'Injections', rows: injectionRows },
+      { name: 'Custom Tabs', rows: customTabRows },
+      { name: 'Activity Log', rows: activityRows }
+    ]
+  };
+}
+
+function rowsToCsv(rows){
+  if(!rows.length) return '';
+  const headers = Object.keys(rows[0]);
+  const esc = v => `"${String(v===undefined||v===null?'':v).replace(/"/g,'""')}"`;
+  return [headers.join(','), ...rows.map(r=>headers.map(h=>esc(r[h])).join(','))].join('\r\n');
+}
+
+function downloadBlob(content, filename, mime){
+  const blob = new Blob([content], {type:mime});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 2000);
+}
+
+function exportAllAsCsvFiles(){
+  const { patientName, sheets } = buildExportTables();
+  const safeName = patientName.replace(/[^a-zA-Z0-9_]/g,'_');
+  sheets.forEach(s=>{
+    if(!s.rows.length) return;
+    downloadBlob(rowsToCsv(s.rows), `${safeName}_${s.name.replace(/\s+/g,'')}_${todayStr()}.csv`, 'text/csv');
+  });
+  logActivity('Export', 'Exported all data as separate CSV files');
+}
+
+// Builds a real multi-sheet .xls file (SpreadsheetML/HTML table based, opens natively in Excel) with no external libraries.
+function exportAllAsExcel(){
+  const { patientName, sheets } = buildExportTables();
+  const safeName = patientName.replace(/[^a-zA-Z0-9_]/g,'_');
+  const esc = v => String(v===undefined||v===null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+  let xmlSheets = '';
+  sheets.forEach(s=>{
+    const rows = s.rows;
+    const headers = rows.length ? Object.keys(rows[0]) : ['No Data'];
+    let rowsXml = `<Row>${headers.map(h=>`<Cell><Data ss:Type="String">${esc(h)}</Data></Cell>`).join('')}</Row>`;
+    rows.forEach(r=>{
+      rowsXml += `<Row>${headers.map(h=>`<Cell><Data ss:Type="String">${esc(r[h])}</Data></Cell>`).join('')}</Row>`;
+    });
+    const safeSheetName = s.name.replace(/[\\\/\?\*\[\]:]/g,'').slice(0,31);
+    xmlSheets += `<Worksheet ss:Name="${esc(safeSheetName)}"><Table>${rowsXml}</Table></Worksheet>`;
+  });
+
+  const xml = `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+${xmlSheets}
+</Workbook>`;
+
+  downloadBlob(xml, `${safeName}_FullExport_${todayStr()}.xls`, 'application/vnd.ms-excel');
+  logActivity('Export', 'Exported all data as Excel workbook');
 }
 
 // ---------- GENERIC MODAL ----------
