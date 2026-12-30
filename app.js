@@ -203,7 +203,7 @@ function addCustomTab(){
   if(!name || !name.trim()) return;
   const { color, icon } = pickTabStyle(name.trim());
   const id = uid();
-  const rec = { id, patientId: state.currentPatientId, name: name.trim(), color, icon, fields: [{id:uid(), label:'Notes', type:'text'}], deleted:false, lastModified: Date.now() };
+  const rec = { id, patientId: state.currentPatientId, name: name.trim(), color, icon, fields: [{id:uid(), label:'Notes', type:'textarea'}], deleted:false, lastModified: Date.now() };
   state.customTabs.push(rec);
   state.currentTab = id;
   saveState();
@@ -211,6 +211,7 @@ function addCustomTab(){
   logActivity('tab_add', name.trim());
   renderTabBar();
   renderTabContent();
+  openCustomTabFieldsEditor(rec);
 }
 
 function renderTabContent(){
@@ -228,10 +229,22 @@ function patientEquipment(){
 }
 
 function renderConditionTab(root){
-  const equip = patientEquipment();
+  const sortMode = state.settings.equipSort || 'added';
+  const equip = sortByMode(patientEquipment(), sortMode, 'name');
   const card = document.createElement('div');
   card.className = 'card';
-  card.innerHTML = '<h2 style="margin-top:0;">Equipment</h2>';
+  card.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <h2 style="margin:0;">Equipment</h2>
+      <div>
+        <label style="margin:0;">Sort</label>
+        <select id="equipSortSelect">
+          <option value="added" ${sortMode==='added'?'selected':''}>Order added</option>
+          <option value="az" ${sortMode==='az'?'selected':''}>Alphabetical (A-Z)</option>
+        </select>
+      </div>
+    </div>
+  `;
   const grid = document.createElement('div');
   grid.className = 'equip-grid';
   equip.forEach(eq => {
@@ -251,6 +264,11 @@ function renderConditionTab(root){
   grid.appendChild(addTile);
   card.appendChild(grid);
   root.appendChild(card);
+  document.getElementById('equipSortSelect').onchange = (e) => {
+    state.settings.equipSort = e.target.value;
+    saveState();
+    renderTabContent();
+  };
 
   if(state.currentEquipmentId && equip.find(e=>e.id===state.currentEquipmentId)){
     renderEquipmentDetailInline(root, state.currentEquipmentId);
@@ -340,38 +358,11 @@ function openEquipmentEditor(eqId){
   `;
   showModal(body);
 
-  function renderFieldRows(containerId, arrName){
-    const container = document.getElementById(containerId);
-    container.innerHTML = '';
-    eq[arrName].forEach((f, idx) => {
-      const row = document.createElement('div');
-      row.className = 'field-row';
-      row.innerHTML = `
-        <input type="text" placeholder="Label (e.g. Temperature)" value="${escapeHtml(f.label)}" data-idx="${idx}" data-arr="${arrName}" class="fLabel">
-        <select data-idx="${idx}" data-arr="${arrName}" class="fType">
-          <option value="number" ${f.type==='number'?'selected':''}>Number</option>
-          <option value="text" ${f.type==='text'?'selected':''}>Text</option>
-          <option value="select" ${f.type==='select'?'selected':''}>Dropdown</option>
-        </select>
-        <input type="text" placeholder="Unit (optional, e.g. °C)" value="${escapeHtml(f.unit||'')}" data-idx="${idx}" data-arr="${arrName}" class="fUnit">
-        <button type="button" class="remove-x" data-idx="${idx}" data-arr="${arrName}">✕</button>
-      `;
-      container.appendChild(row);
-    });
-    container.querySelectorAll('.fLabel').forEach(el => el.oninput = e => { eq[e.target.dataset.arr][e.target.dataset.idx].label = e.target.value; });
-    container.querySelectorAll('.fType').forEach(el => el.onchange = e => { eq[e.target.dataset.arr][e.target.dataset.idx].type = e.target.value; });
-    container.querySelectorAll('.fUnit').forEach(el => el.oninput = e => { eq[e.target.dataset.arr][e.target.dataset.idx].unit = e.target.value; });
-    container.querySelectorAll('.remove-x').forEach(el => el.onclick = e => {
-      const arr = e.target.dataset.arr, idx = parseInt(e.target.dataset.idx);
-      eq[arr].splice(idx,1);
-      renderFieldRows(containerId, arrName);
-    });
-  }
-  renderFieldRows('fieldsList','fields');
-  renderFieldRows('settingsFieldsList','settingsFields');
+  renderFieldDefRows('fieldsList', eq, 'fields');
+  renderFieldDefRows('settingsFieldsList', eq, 'settingsFields');
 
-  document.getElementById('addFieldBtn').onclick = () => { eq.fields.push({id:uid(), label:'', type:'number', unit:''}); renderFieldRows('fieldsList','fields'); };
-  document.getElementById('addSettingFieldBtn').onclick = () => { eq.settingsFields.push({id:uid(), label:'', type:'text', unit:''}); renderFieldRows('settingsFieldsList','settingsFields'); };
+  document.getElementById('addFieldBtn').onclick = () => { eq.fields.push({id:uid(), label:'', type:'number', unit:''}); renderFieldDefRows('fieldsList', eq, 'fields'); };
+  document.getElementById('addSettingFieldBtn').onclick = () => { eq.settingsFields.push({id:uid(), label:'', type:'text', unit:''}); renderFieldDefRows('settingsFieldsList', eq, 'settingsFields'); };
 
   document.getElementById('eqPhoto').onchange = (e) => {
     const file = e.target.files[0];
@@ -425,11 +416,7 @@ function openLogEditor(eqId, logId){
     : JSON.parse(JSON.stringify(state.equipmentLogs.find(l=>l.id===logId)));
 
   const body = document.createElement('div');
-  let fieldsHtml = eq.fields.map(f => {
-    const val = log.values[f.id] ?? '';
-    if(f.type === 'number') return `<label>${f.label}${f.unit?` (${f.unit})`:''}</label><input type="number" step="any" data-fid="${f.id}" class="logField" value="${val}">`;
-    return `<label>${f.label}</label><input type="text" data-fid="${f.id}" class="logField" value="${escapeHtml(String(val))}">`;
-  }).join('');
+  let fieldsHtml = eq.fields.map(f => fieldBlockHtml(f, log.values[f.id])).join('');
   body.innerHTML = `
     <h2>${isNew ? 'Add Reading' : 'Edit Reading'} - ${eq.name}</h2>
     <label>Date</label><input type="date" id="logDate" value="${log.date}">
@@ -441,11 +428,12 @@ function openLogEditor(eqId, logId){
     </div>
   `;
   showModal(body);
+  wireDynFields(body);
   document.getElementById('cancelLogBtn').onclick = closeModal;
   document.getElementById('saveLogBtn').onclick = () => {
     log.date = document.getElementById('logDate').value;
     log.time = document.getElementById('logTime').value;
-    document.querySelectorAll('.logField').forEach(el => { log.values[el.dataset.fid] = el.value; });
+    collectDynFields(body, log.values);
     log.lastModified = Date.now();
     log.by = log.by || state.caregiverName;
     const idx = state.equipmentLogs.findIndex(x=>x.id===log.id);
@@ -466,10 +454,7 @@ function openSettingsLogEditor(eqId){
   }
   eq.currentSettings = eq.currentSettings || {};
   const body = document.createElement('div');
-  let fieldsHtml = eq.settingsFields.map(f => {
-    const val = eq.currentSettings[f.id] ?? '';
-    return `<label>${f.label}${f.unit?` (${f.unit})`:''}</label><input type="text" data-fid="${f.id}" class="setField" value="${escapeHtml(String(val))}">`;
-  }).join('');
+  let fieldsHtml = eq.settingsFields.map(f => fieldBlockHtml(f, eq.currentSettings[f.id])).join('');
   body.innerHTML = `
     <h2>Machine Settings - ${eq.name}</h2>
     <p class="small-note">Record the current device configuration. This is separate from daily readings.</p>
@@ -480,9 +465,10 @@ function openSettingsLogEditor(eqId){
     </div>
   `;
   showModal(body);
+  wireDynFields(body);
   document.getElementById('cancelSetBtn').onclick = closeModal;
   document.getElementById('saveSetBtn').onclick = () => {
-    document.querySelectorAll('.setField').forEach(el => { eq.currentSettings[el.dataset.fid] = el.value; });
+    collectDynFields(body, eq.currentSettings);
     eq.lastModified = Date.now();
     saveState();
     if(window.CTSync) window.CTSync.queuePush('equipmentDefs', eq);
@@ -622,11 +608,15 @@ function renderCustomTab(root, tabId){
       <h2 style="margin:0;">${tab.icon} ${tab.name}</h2>
       <button class="btn-danger" id="delTabBtn">🗑 Delete Tab</button>
     </div>
-    <button class="btn-primary" id="addCustomEntryBtn" style="margin-top:10px;">+ Add Entry</button>
+    <div style="margin-top:10px;">
+      <button class="btn-primary" id="addCustomEntryBtn">+ Add Entry</button>
+      <button class="btn-ghost" id="editTabFieldsBtn">⚙️ Set What To Track</button>
+    </div>
     <h3>History</h3>
     <div id="customHistory"></div>
   `;
   root.appendChild(card);
+  document.getElementById('editTabFieldsBtn').onclick = () => openCustomTabFieldsEditor(tab);
   document.getElementById('delTabBtn').onclick = () => {
     if(!confirm(`Delete tab "${tab.name}" and its history?`)) return;
     tab.deleted = true; tab.lastModified = Date.now();
@@ -643,10 +633,10 @@ function renderCustomTab(root, tabId){
   const hist = document.getElementById('customHistory');
   if(entries.length===0){ hist.innerHTML = '<p class="small-note">No entries yet.</p>'; return; }
   entries.forEach(e => {
-    const text = tab.fields.map(f => `${f.label}: ${e.values[f.id] ?? '-'}`).join(' · ');
+    const text = tab.fields.map(f => `<div><strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(String(e.values[f.id] ?? '-')).replace(/\n/g,'<br>')}</div>`).join('');
     const div = document.createElement('div');
     div.className = 'history-item';
-    div.innerHTML = `<div><strong>${e.date} ${e.time}</strong><div>${text}</div><div class="meta">by ${e.by||'Unknown'}</div></div><button class="edit-pencil">✏️</button>`;
+    div.innerHTML = `<div><strong>${e.date} ${e.time}</strong>${text}<div class="meta">by ${e.by||'Unknown'}</div></div><button class="edit-pencil">✏️</button>`;
     div.querySelector('.edit-pencil').onclick = () => openCustomEntryEditor(tab, e.id);
     hist.appendChild(div);
   });
@@ -658,7 +648,7 @@ function openCustomEntryEditor(tab, entryId){
     ? { id: uid(), patientId: state.currentPatientId, tabId: tab.id, date: todayStr(), time: nowTimeStr(), values:{}, by: state.caregiverName, lastModified: Date.now() }
     : JSON.parse(JSON.stringify(state.customTabLogs.find(l=>l.id===entryId)));
   const body = document.createElement('div');
-  const fieldsHtml = tab.fields.map(f => `<label>${f.label}</label><input type="text" data-fid="${f.id}" class="custField" value="${escapeHtml(String(entry.values[f.id] ?? ''))}">`).join('');
+  const fieldsHtml = tab.fields.map(f => fieldBlockHtml(f, entry.values[f.id])).join('');
   body.innerHTML = `
     <h2>${isNew?'Add':'Edit'} Entry - ${tab.name}</h2>
     <label>Date</label><input type="date" id="centDate" value="${entry.date}">
@@ -670,17 +660,47 @@ function openCustomEntryEditor(tab, entryId){
     </div>
   `;
   showModal(body);
+  wireDynFields(body);
   document.getElementById('cancelCentBtn').onclick = closeModal;
   document.getElementById('saveCentBtn').onclick = () => {
     entry.date = document.getElementById('centDate').value;
     entry.time = document.getElementById('centTime').value;
-    document.querySelectorAll('.custField').forEach(el => entry.values[el.dataset.fid] = el.value);
+    collectDynFields(body, entry.values);
     entry.lastModified = Date.now();
     const idx = state.customTabLogs.findIndex(x=>x.id===entry.id);
     if(idx>-1) state.customTabLogs[idx]=entry; else state.customTabLogs.push(entry);
     saveState();
     if(window.CTSync) window.CTSync.queuePush('customTabLogs', entry);
     logActivity(isNew?'custom_entry_add':'custom_entry_edit', tab.name);
+    closeModal();
+    renderTabContent();
+  };
+}
+
+function openCustomTabFieldsEditor(tab){
+  const body = document.createElement('div');
+  body.innerHTML = `
+    <h2>Set What To Track - ${tab.name}</h2>
+    <p class="small-note">Define exactly what you want to record each time, e.g. "Duration" (text), "Amount" (text), "Passed Motion" (Tap buttons: Yes,No), "Amount of Stool" (Tap buttons: Little,Medium,Large). Existing history entries are kept even if you change these.</p>
+    <div id="tabFieldsList"></div>
+    <button class="btn-ghost" id="addTabFieldBtn" type="button">+ Add Field</button>
+    <div class="modal-actions">
+      <button class="btn-primary" id="saveTabFieldsBtn">Save</button>
+      <button class="btn-ghost" id="cancelTabFieldsBtn">Cancel</button>
+    </div>
+  `;
+  showModal(body);
+  const draft = { fields: JSON.parse(JSON.stringify(tab.fields)) };
+  renderFieldDefRows('tabFieldsList', draft, 'fields');
+  document.getElementById('addTabFieldBtn').onclick = () => { draft.fields.push({id:uid(), label:'', type:'text', unit:'', options:[]}); renderFieldDefRows('tabFieldsList', draft, 'fields'); };
+  document.getElementById('cancelTabFieldsBtn').onclick = closeModal;
+  document.getElementById('saveTabFieldsBtn').onclick = () => {
+    tab.fields = draft.fields.filter(f => f.label && f.label.trim());
+    if(tab.fields.length === 0) tab.fields = [{id:uid(), label:'Notes', type:'textarea'}];
+    tab.lastModified = Date.now();
+    saveState();
+    if(window.CTSync) window.CTSync.queuePush('customTabs', tab);
+    logActivity('tab_fields_update', tab.name);
     closeModal();
     renderTabContent();
   };
@@ -727,6 +747,24 @@ function renderMedicationTab(root){
   root.appendChild(watchCard);
   renderWatchPanel();
 
+  const sortCard = document.createElement('div');
+  sortCard.className = 'card';
+  const sortMode = state.settings.medSort || 'added';
+  sortCard.innerHTML = `
+    <label style="margin:0;">Sort medications by</label>
+    <select id="medSortSelect">
+      <option value="added" ${sortMode==='added'?'selected':''}>Order added</option>
+      <option value="az" ${sortMode==='az'?'selected':''}>Alphabetical (A-Z)</option>
+      <option value="timing" ${sortMode==='timing'?'selected':''}>Time of day (Morning → Night)</option>
+    </select>
+  `;
+  root.appendChild(sortCard);
+  document.getElementById('medSortSelect').onchange = (e) => {
+    state.settings.medSort = e.target.value;
+    saveState();
+    renderTabContent();
+  };
+
   ['oral','injection','rectum'].forEach(cat => {
     const card = document.createElement('div');
     card.className = 'card';
@@ -737,7 +775,7 @@ function renderMedicationTab(root){
 
   ['oral','injection','rectum'].forEach(cat => {
     const listDiv = document.getElementById(`medList_${cat}`);
-    patientMeds(cat).forEach(m => listDiv.appendChild(renderMedCard(m)));
+    sortByMode(patientMeds(cat), sortMode, 'name').forEach(m => listDiv.appendChild(renderMedCard(m)));
     document.getElementById(`addMed_${cat}`).onclick = () => openMedEditor(cat, null);
   });
 }
@@ -778,7 +816,10 @@ function renderMedCard(m){
   const last = doses[0];
   div.innerHTML = `
     <div class="med-head">
-      <div><strong>${m.name}</strong> — ${m.dosage}${m.unit}</div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        ${m.photo ? `<img src="${m.photo}" style="width:56px;height:56px;object-fit:cover;border-radius:10px;">` : `<div class="ph" style="width:56px;height:56px;display:flex;align-items:center;justify-content:center;font-size:24px;background:#fff8;border-radius:10px;">💊</div>`}
+        <div><strong>${m.name}</strong> — ${m.dosage}${m.unit}${m.timing?`<div class="small-note">${m.timing}</div>`:''}</div>
+      </div>
       <div>
         <button class="btn-ghost editMedBtn">✏️</button>
       </div>
@@ -880,19 +921,26 @@ function openDoseEditEditor(m, doseId){
 function openMedEditor(category, medId){
   const isNew = !medId;
   let m = isNew
-    ? { id: uid(), patientId: state.currentPatientId, category, name:'', dosage:'', unit:'mg', purpose:'', howToAdminister:'', timing:'', waitMinutes:null, escalationNote:'', lastModified: Date.now() }
+    ? { id: uid(), patientId: state.currentPatientId, category, name:'', photo:null, dosage:'', unit:'mg', purpose:'', howToAdminister:'', timing:'', waitMinutes:null, escalationNote:'', lastModified: Date.now() }
     : JSON.parse(JSON.stringify(state.medications.find(x=>x.id===medId)));
   const body = document.createElement('div');
   body.innerHTML = `
     <h2>${isNew?'Add':'Edit'} Medication</h2>
     <label>Name</label><input type="text" id="medName" value="${escapeHtml(m.name)}">
+    <label>Photo <span class="small-note">(helps caregivers recognise it by sight)</span></label>
+    <div>${m.photo ? `<img src="${m.photo}" style="width:80px;height:80px;object-fit:cover;border-radius:10px;">` : ''}</div>
+    <input type="file" id="medPhoto" accept="image/*">
     <label>Dosage amount</label><input type="text" id="medDosage" value="${escapeHtml(m.dosage)}">
     <label>Unit</label>
     <select id="medUnit">
       ${['mg','ml','syringe','pills','tablet'].map(u=>`<option value="${u}" ${m.unit===u?'selected':''}>${u}</option>`).join('')}
     </select>
+    <label>Time of day</label>
+    <select id="medTiming">
+      ${['','Morning','Afternoon','Evening','Night/Bedtime','As Needed'].map(t=>`<option value="${t}" ${m.timing===t?'selected':''}>${t||'(not set)'}</option>`).join('')}
+    </select>
     <label>Purpose</label><input type="text" id="medPurpose" value="${escapeHtml(m.purpose)}">
-    <label>How to administer / timing (before/after food, morning/lunch/dinner, frequency)</label>
+    <label>How to administer (before/after food, frequency)</label>
     <input type="text" id="medHow" value="${escapeHtml(m.howToAdminister)}">
     <label>Wait time before checking effect (minutes, optional)</label>
     <input type="number" id="medWait" value="${m.waitMinutes||''}">
@@ -905,6 +953,11 @@ function openMedEditor(category, medId){
     </div>
   `;
   showModal(body);
+  document.getElementById('medPhoto').onchange = (e) => {
+    const file = e.target.files[0];
+    if(!file) return;
+    compressImage(file, 400, 0.7).then(dataUrl => { m.photo = dataUrl; });
+  };
   document.getElementById('cancelMedBtn').onclick = closeModal;
   document.getElementById('delMedBtn').onclick = () => {
     if(!confirm('Delete this medication?')) return;
@@ -920,6 +973,7 @@ function openMedEditor(category, medId){
     if(!m.name){ alert('Please enter a medication name.'); return; }
     m.dosage = document.getElementById('medDosage').value;
     m.unit = document.getElementById('medUnit').value;
+    m.timing = document.getElementById('medTiming').value;
     m.purpose = document.getElementById('medPurpose').value;
     m.howToAdminister = document.getElementById('medHow').value;
     m.waitMinutes = parseInt(document.getElementById('medWait').value) || null;
@@ -1232,6 +1286,102 @@ function closeModal(){
 
 function escapeHtml(str){
   return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// ---------- GENERIC DYNAMIC FIELD SYSTEM ----------
+// Field types: text, number, textarea, select (dropdown), choice (tap buttons)
+// Used by: equipment reading fields, equipment settings fields, custom tab fields.
+function fieldInputHtml(f, val){
+  val = val ?? '';
+  const type = f.type || 'text';
+  if(type === 'number'){
+    return `<input type="number" step="any" data-fid="${f.id}" data-ftype="number" class="dynField" value="${escapeHtml(String(val))}">`;
+  }
+  if(type === 'textarea'){
+    return `<textarea data-fid="${f.id}" data-ftype="textarea" class="dynField dynTextarea" rows="3">${escapeHtml(String(val))}</textarea>`;
+  }
+  if(type === 'select'){
+    const opts = (f.options||[]).map(o => `<option value="${escapeHtml(o)}" ${String(val)===o?'selected':''}>${escapeHtml(o)}</option>`).join('');
+    return `<select data-fid="${f.id}" data-ftype="select" class="dynField"><option value="">-</option>${opts}</select>`;
+  }
+  if(type === 'choice'){
+    const opts = f.options && f.options.length ? f.options : ['Yes','No'];
+    const btns = opts.map(o => `<button type="button" class="choice-btn${String(val)===o?' selected':''}" data-fid="${f.id}" data-val="${escapeHtml(o)}">${escapeHtml(o)}</button>`).join('');
+    return `<div class="choice-group" data-fid="${f.id}" data-ftype="choice" data-current="${escapeHtml(String(val))}">${btns}</div>`;
+  }
+  return `<input type="text" data-fid="${f.id}" data-ftype="text" class="dynField" value="${escapeHtml(String(val))}">`;
+}
+
+// Renders a labeled block (label + input) for a field definition.
+function fieldBlockHtml(f, val){
+  return `<label>${escapeHtml(f.label)}${f.unit?` (${escapeHtml(f.unit)})`:''}</label>${fieldInputHtml(f, val)}`;
+}
+
+// Call after inserting fieldBlockHtml markup into the DOM, to wire up choice-button clicks.
+function wireDynFields(container){
+  container.querySelectorAll('.choice-group').forEach(group => {
+    group.querySelectorAll('.choice-btn').forEach(btn => {
+      btn.onclick = () => {
+        group.dataset.current = btn.dataset.val;
+        group.querySelectorAll('.choice-btn').forEach(b => b.classList.toggle('selected', b === btn));
+      };
+    });
+  });
+}
+
+// Reads current values of all .dynField / .choice-group elements within container into valuesObj, keyed by field id.
+function collectDynFields(container, valuesObj){
+  container.querySelectorAll('.dynField').forEach(el => { valuesObj[el.dataset.fid] = el.value; });
+  container.querySelectorAll('.choice-group').forEach(el => { valuesObj[el.dataset.fid] = el.dataset.current || ''; });
+}
+
+// Generic editor for a list of field definitions (used by Equipment readings/settings fields, and Custom Tab fields).
+// obj[arrName] is the array of {id,label,type,unit,options} being edited in place.
+function renderFieldDefRows(containerId, obj, arrName){
+  const container = document.getElementById(containerId);
+  container.innerHTML = '';
+  obj[arrName].forEach((f, idx) => {
+    const row = document.createElement('div');
+    row.className = 'field-row';
+    const needsOptions = f.type === 'select' || f.type === 'choice';
+    row.innerHTML = `
+      <input type="text" placeholder="Label (e.g. Amount of food)" value="${escapeHtml(f.label||'')}" data-idx="${idx}" data-arr="${arrName}" class="fLabel">
+      <select data-idx="${idx}" data-arr="${arrName}" class="fType">
+        <option value="text" ${f.type==='text'?'selected':''}>Text (short)</option>
+        <option value="textarea" ${f.type==='textarea'?'selected':''}>Text (expandable notes)</option>
+        <option value="number" ${f.type==='number'?'selected':''}>Number</option>
+        <option value="select" ${f.type==='select'?'selected':''}>Dropdown</option>
+        <option value="choice" ${f.type==='choice'?'selected':''}>Tap buttons (e.g. Yes/No)</option>
+      </select>
+      <input type="text" placeholder="Unit (optional)" value="${escapeHtml(f.unit||'')}" data-idx="${idx}" data-arr="${arrName}" class="fUnit">
+      <input type="text" placeholder="Options, comma separated (e.g. Yes,No or Little,Medium,Large)" value="${escapeHtml((f.options||[]).join(','))}" data-idx="${idx}" data-arr="${arrName}" class="fOptions" style="${needsOptions?'':'display:none;'}">
+      <button type="button" class="remove-x" data-idx="${idx}" data-arr="${arrName}">✕</button>
+    `;
+    container.appendChild(row);
+  });
+  container.querySelectorAll('.fLabel').forEach(el => el.oninput = e => { obj[e.target.dataset.arr][e.target.dataset.idx].label = e.target.value; });
+  container.querySelectorAll('.fType').forEach(el => el.onchange = e => {
+    obj[e.target.dataset.arr][e.target.dataset.idx].type = e.target.value;
+    renderFieldDefRows(containerId, obj, arrName);
+  });
+  container.querySelectorAll('.fUnit').forEach(el => el.oninput = e => { obj[e.target.dataset.arr][e.target.dataset.idx].unit = e.target.value; });
+  container.querySelectorAll('.fOptions').forEach(el => el.oninput = e => {
+    obj[e.target.dataset.arr][e.target.dataset.idx].options = e.target.value.split(',').map(s=>s.trim()).filter(Boolean);
+  });
+  container.querySelectorAll('.remove-x').forEach(el => el.onclick = e => {
+    const arr = e.target.dataset.arr, idx = parseInt(e.target.dataset.idx);
+    obj[arr].splice(idx,1);
+    renderFieldDefRows(containerId, obj, arr);
+  });
+}
+
+// ---------- SORT HELPERS ----------
+const TIMING_ORDER = ['Morning','Afternoon','Evening','Night/Bedtime','As Needed',''];
+function sortByMode(list, mode, nameKey){
+  const arr = list.slice();
+  if(mode === 'az') arr.sort((a,b)=> (a[nameKey]||'').localeCompare(b[nameKey]||''));
+  else if(mode === 'timing') arr.sort((a,b)=> TIMING_ORDER.indexOf(a.timing||'') - TIMING_ORDER.indexOf(b.timing||''));
+  return arr; // mode === 'added' (default): keep original/array order
 }
 
 // ---------- SYNC CALLBACKS ----------

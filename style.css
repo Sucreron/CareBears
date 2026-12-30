@@ -93,9 +93,17 @@ header.topbar h1{ font-size:22px; margin:0; }
 .equip-tile .ph{ width:56px; height:56px; border-radius:12px; background:#fff; display:flex; align-items:center; justify-content:center; font-size:26px; }
 .equip-tile span{ font-size:14px; font-weight:600; }
 
-.field-row{ display:flex; gap:8px; align-items:center; }
-.field-row > *{ flex:1; }
+.field-row{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.field-row > *{ flex:1; min-width:110px; }
 .remove-x{ background:var(--danger); color:#fff; padding:8px 10px; flex:0 0 auto; border-radius:10px;}
+
+.choice-group{ display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 14px 0; }
+.choice-btn{
+  padding:12px 18px; border-radius:14px; border:2px solid #e2dcee; background:#fff;
+  font-weight:600; font-size:16px; flex:0 0 auto;
+}
+.choice-btn.selected{ background:var(--mint); border-color:var(--mint); box-shadow:inset 0 0 0 2px rgba(0,0,0,0.12); }
+textarea{ resize:vertical; min-height:70px; }
 
 .history-item{
   background:var(--grey); border-radius:12px; padding:10px 12px; margin-bottom:8px;
