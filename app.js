@@ -804,8 +804,34 @@ function renderWatchPanel(){
       div.className = 'watch-item ' + cls;
       div.innerHTML = `<span><strong>${m.name}</strong></span><span>${msg}</span>`;
     }
+    if(m.dosesPerDay){
+      const badge = document.createElement('div');
+      badge.className = 'small-note';
+      badge.style.marginLeft = '4px';
+      badge.innerHTML = renderDailyDoseBadge(m);
+      div.appendChild(badge);
+    }
     panel.appendChild(div);
   });
+}
+
+function renderDailyDoseBadge(m){
+  if(!m.dosesPerDay) return '';
+  const today = todayStr();
+  const takenToday = state.doseLogs.filter(d=>d.medicationId===m.id && d.taken && d.takenAt.slice(0,10)===today).length;
+  const target = m.dosesPerDay;
+  const full = takenToday >= target;
+  let nextDueTxt = '';
+  if(m.frequencyHours){
+    const doses = state.doseLogs.filter(d=>d.medicationId===m.id && d.taken).sort((a,b)=>b.takenAt.localeCompare(a.takenAt));
+    if(doses[0]){
+      const nextDue = new Date(new Date(doses[0].takenAt).getTime() + m.frequencyHours*3600000);
+      const mins = Math.round((nextDue.getTime()-Date.now())/60000);
+      if(mins<=0) nextDueTxt = `<span style="color:#b00;font-weight:600;">Next dose due now</span>`;
+      else nextDueTxt = `Next dose due in ${mins<60?mins+' min':(mins/60).toFixed(1)+' hr'} (${nextDue.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})})`;
+    }
+  }
+  return `<div class="dose-badge ${full?'done':''}">📅 Today: <strong>${takenToday}/${target}</strong> doses${m.frequencyHours?` · every ${m.frequencyHours}h`:''}${nextDueTxt?`<div class="small-note">${nextDueTxt}</div>`:''}</div>`;
 }
 
 function renderMedCard(m){
@@ -830,6 +856,7 @@ function renderMedCard(m){
       ${m.escalationNote ? `<div><strong>If not effective:</strong> ${m.escalationNote}</div>` : ''}
       ${m.waitMinutes ? `<div><strong>Check effect after:</strong> ${m.waitMinutes} min</div>` : ''}
     </div>
+    ${renderDailyDoseBadge(m)}
     <div class="dose-actions">
       <button class="btn-primary takenBtn">✅ Taken</button>
       <button class="btn-danger notTakenBtn">❌ Not Taken</button>
@@ -942,6 +969,10 @@ function openMedEditor(category, medId){
     <label>Purpose</label><input type="text" id="medPurpose" value="${escapeHtml(m.purpose)}">
     <label>How to administer (before/after food, frequency)</label>
     <input type="text" id="medHow" value="${escapeHtml(m.howToAdminister)}">
+    <label>Give every how many hours? <span class="small-note">(optional — e.g. 3 for "every 3 hours")</span></label>
+    <input type="number" step="0.5" id="medFreqHours" value="${m.frequencyHours||''}">
+    <label>Doses per day <span class="small-note">(optional — e.g. 4 for "4 times a day")</span></label>
+    <input type="number" id="medDosesPerDay" value="${m.dosesPerDay||''}">
     <label>Wait time before checking effect (minutes, optional)</label>
     <input type="number" id="medWait" value="${m.waitMinutes||''}">
     <label>What to do if not effective (escalation note, optional)</label>
@@ -976,6 +1007,8 @@ function openMedEditor(category, medId){
     m.timing = document.getElementById('medTiming').value;
     m.purpose = document.getElementById('medPurpose').value;
     m.howToAdminister = document.getElementById('medHow').value;
+    m.frequencyHours = parseFloat(document.getElementById('medFreqHours').value) || null;
+    m.dosesPerDay = parseInt(document.getElementById('medDosesPerDay').value) || null;
     m.waitMinutes = parseInt(document.getElementById('medWait').value) || null;
     m.escalationNote = document.getElementById('medEscalation').value;
     m.lastModified = Date.now();
